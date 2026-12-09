@@ -1,0 +1,115 @@
+{
+  "obligation_templates": {
+    "data_protection": [
+      {
+        "type": "mask_columns",
+        "columns_from": "resource.pii_columns",
+        "when": [{"attr": "user.pii_access", "op": "ne", "value": true}]
+      },
+      {
+        "type": "row_filter",
+        "column_from": "resource.row_scope_column",
+        "value_from": "user.region",
+        "when": [
+          {"attr": "user.data_scope", "op": "eq", "value": "region"},
+          {"attr": "resource.row_scope_column", "op": "exists"}
+        ]
+      }
+    ]
+  },
+  "rules": [
+    {
+      "id": "D-001",
+      "effect": "deny",
+      "description": "Inactive accounts are always denied",
+      "actions": ["*"],
+      "conditions": [{"attr": "user.status", "op": "ne", "value": "active"}]
+    },
+    {
+      "id": "D-002",
+      "effect": "deny",
+      "description": "Restricted data requires MFA",
+      "actions": ["*"],
+      "conditions": [
+        {"attr": "resource.sensitivity", "op": "gte", "value": 3},
+        {"attr": "env.mfa", "op": "ne", "value": true}
+      ]
+    },
+    {
+      "id": "D-003",
+      "effect": "deny",
+      "description": "Confidential or restricted data is only reachable from corp or vpn networks",
+      "actions": ["*"],
+      "conditions": [
+        {"attr": "resource.sensitivity", "op": "gte", "value": 2},
+        {"attr": "env.network", "op": "not_in", "value": ["corp", "vpn"]}
+      ]
+    },
+    {
+      "id": "D-004",
+      "effect": "deny",
+      "description": "Bulk actions (export) are only allowed from corp or vpn networks",
+      "actions": ["*"],
+      "conditions": [
+        {"attr": "action.bulk", "op": "eq", "value": true},
+        {"attr": "env.network", "op": "not_in", "value": ["corp", "vpn"]}
+      ]
+    },
+    {
+      "id": "P-001",
+      "effect": "permit",
+      "description": "Same-tenant users may read data if cleared and in an owning department",
+      "actions": ["read"],
+      "conditions": [
+        {"attr": "user.tenant", "op": "eq", "ref": "resource.tenant"},
+        {"attr": "user.status", "op": "eq", "value": "active"},
+        {"attr": "user.clearance", "op": "gte", "ref": "resource.sensitivity"},
+        {"attr": "user.department", "op": "in", "ref": "resource.departments"}
+      ],
+      "obligations": ["data_protection"]
+    },
+    {
+      "id": "P-002",
+      "effect": "permit",
+      "description": "Partners may read shared low-sensitivity data in business hours with MFA (row-limited)",
+      "actions": ["read"],
+      "conditions": [
+        {"attr": "user.user_type", "op": "eq", "value": "partner"},
+        {"attr": "user.tenant", "op": "in", "ref": "resource.shared_with"},
+        {"attr": "resource.sensitivity", "op": "lte", "value": 1},
+        {"attr": "env.mfa", "op": "eq", "value": true},
+        {"attr": "env.hour", "op": "gte", "value": 8},
+        {"attr": "env.hour", "op": "lte", "value": 18}
+      ],
+      "obligations": ["data_protection", {"type": "limit_rows", "max": 3}]
+    },
+    {
+      "id": "P-003",
+      "effect": "permit",
+      "description": "Export-approved same-tenant users may export confidential-or-lower data",
+      "actions": ["export"],
+      "conditions": [
+        {"attr": "user.tenant", "op": "eq", "ref": "resource.tenant"},
+        {"attr": "user.status", "op": "eq", "value": "active"},
+        {"attr": "user.export_approved", "op": "eq", "value": true},
+        {"attr": "user.clearance", "op": "gte", "ref": "resource.sensitivity"},
+        {"attr": "resource.sensitivity", "op": "lte", "value": 2},
+        {"attr": "user.department", "op": "in", "ref": "resource.departments"}
+      ],
+      "obligations": ["data_protection"]
+    },
+    {
+      "id": "P-004",
+      "effect": "permit",
+      "description": "Owning-department users may write to same-tenant tables with MFA",
+      "actions": ["write"],
+      "conditions": [
+        {"attr": "user.tenant", "op": "eq", "ref": "resource.tenant"},
+        {"attr": "user.status", "op": "eq", "value": "active"},
+        {"attr": "user.department", "op": "eq", "ref": "resource.owner_department"},
+        {"attr": "user.clearance", "op": "gte", "ref": "resource.sensitivity"},
+        {"attr": "env.mfa", "op": "eq", "value": true}
+      ]
+    }
+  ]
+}
